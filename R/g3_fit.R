@@ -177,6 +177,8 @@ g3_fit_inner <- function(tmp,
       extract_year_step() %>%
       tidyr::pivot_wider(names_from = .data$origin, values_from = .data$Freq) %>% 
       dplyr::rename(observed = .data$obs, predicted = .data$model) %>% 
+      # Time points the model didn't reach (e.g. removed by retro_years) are NaN, and aren't part of the fit
+      dplyr::filter(!is.nan(.data$predicted)) %>% 
       tibble::as_tibble()
   
     ## Add stock and stock_re columns if they dont exist
@@ -351,6 +353,8 @@ g3_fit_inner <- function(tmp,
       dplyr::mutate(id = paste(.data$index, .data$type, .data$fleet, sep = '_')) %>% 
       dplyr::left_join(sidat_params, by = 'id') %>% 
       dplyr::rename(observed = .data$obs, number = .data$model, intercept = .data$alpha, slope = .data$beta) %>% 
+      # Time points the model didn't reach (e.g. removed by retro_years) are NaN, and aren't part of the fit
+      dplyr::filter(!is.nan(.data$number)) %>% 
       dplyr::mutate(predicted = ifelse(.data$type == 'log', 
                                        exp(.data$intercept) * .data$number^.data$slope,
                                        .data$intercept + .data$slope * .data$number)) %>% 
