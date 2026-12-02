@@ -177,6 +177,8 @@ g3_fit_inner <- function(tmp,
       extract_year_step() %>%
       tidyr::pivot_wider(names_from = .data$origin, values_from = .data$Freq) %>% 
       dplyr::rename(observed = .data$obs, predicted = .data$model) %>% 
+      # Time points the model didn't reach (e.g. removed by retro_years) are NaN, and aren't part of the fit
+      dplyr::filter(!is.nan(.data$predicted)) %>% 
       tibble::as_tibble()
   
     ## Add stock and stock_re columns if they dont exist
@@ -326,11 +328,24 @@ g3_fit_inner <- function(tmp,
   ## Survey or other indices 
   if (any(grepl('^.+_surveyindices_.+__num$|^.+_surveyindices_.+__wgt$', names(tmp)))){
     
-    sidat_params <- 
-      tmp[grepl('^.+_surveyindices_.+__params$', names(tmp))] %>% 
-      purrr::map(stats::setNames, c('alpha', 'beta')) %>% 
-      dplyr::bind_rows(.id = 'id') %>%
-      dplyr::mutate(id = gsub('^cdist_|^adist_|_model__params$', '', .data$id))
+    ## Regression intercept & slope: __regression has one for each combination of the index's
+    ## dimensions (e.g. age), older gadget3 only reports the final one in __params
+    if (any(grepl('^.+_surveyindices_.+__regression$', names(tmp)))){
+      sidat_params <- 
+        tmp[grepl('^.+_surveyindices_.+__regression$', names(tmp))] %>% 
+        purrr::map(as.data.frame.table, stringsAsFactors = FALSE) %>% 
+        dplyr::bind_rows(.id = 'id') %>%
+        dplyr::mutate(id = gsub('^cdist_|^adist_|_model__regression$', '', .data$id)) %>% 
+        tidyr::pivot_wider(names_from = .data$regression, values_from = .data$Freq) %>% 
+        dplyr::select(-.data$nll) %>% 
+        dplyr::rename(alpha = .data$intercept, beta = .data$slope)
+    }else{
+      sidat_params <- 
+        tmp[grepl('^.+_surveyindices_.+__params$', names(tmp))] %>% 
+        purrr::map(stats::setNames, c('alpha', 'beta')) %>% 
+        dplyr::bind_rows(.id = 'id') %>%
+        dplyr::mutate(id = gsub('^cdist_|^adist_|_model__params$', '', .data$id))
+    }
     
     sidat <- 
       tmp[grep('(^adist|^cdist)_surveyindices_.+__num$|(^adist|^cdist)_surveyindices_.+__wgt$',names(tmp))] %>%
@@ -341,20 +356,24 @@ g3_fit_inner <- function(tmp,
                     fleet = gsub('(cdist|adist)_([A-Za-z]+)_([A-Za-z]+)_(.+)_(model|obs)__(num|wgt)', '\\4', .data$comp),
                     origin = gsub('(cdist|adist)_([A-Za-z]+)_([A-Za-z]+)_(.+)_(model|obs)__(num|wgt)', '\\5', .data$comp),
                     name = gsub('(cdist|adist)_([A-Za-z]+)_([A-Za-z]+)_(.+)_(model|obs)__(num|wgt)', '\\2.\\4', .data$comp),
-                    #length = gsub('len', '', .data$length) %>% as.numeric(),
+                    id = paste(.data$index, .data$type, .data$fleet, sep = '_')) %>% 
+      # NB: Join before area is renumbered, so the dimensions match __regression's
+      dplyr::left_join(sidat_params, by = setdiff(names(sidat_params), c('alpha', 'beta'))) %>% 
+      dplyr::mutate(#length = gsub('len', '', .data$length) %>% as.numeric(),
                     area = tryCatch(as.numeric(as.factor(.data$area)),
                                     error = function(z) 1)) %>%
       split_length() %>% 
       extract_year_step() %>%
       dplyr::select(-.data$comp) %>%
       tidyr::pivot_wider(names_from = .data$origin, values_from = .data$Freq) %>%
-      dplyr::mutate(id = paste(.data$index, .data$type, .data$fleet, sep = '_')) %>% 
-      dplyr::left_join(sidat_params, by = 'id') %>% 
       dplyr::rename(observed = .data$obs, number = .data$model, intercept = .data$alpha, slope = .data$beta) %>% 
+      # Time points the model didn't reach (e.g. removed by retro_years) are NaN, and aren't part of the fit
+      dplyr::filter(!is.nan(.data$number)) %>% 
       dplyr::mutate(predicted = ifelse(.data$type == 'log', 
                                        exp(.data$intercept) * .data$number^.data$slope,
                                        .data$intercept + .data$slope * .data$number)) %>% 
-      dplyr::select(.data$name, .data$year, .data$step, .data$area, .data$length, .data$lower, .data$upper, 
+      dplyr::select(.data$name, .data$year, .data$step, .data$area, dplyr::any_of(c('stock', 'age')),
+                    .data$length, .data$lower, .data$upper, 
                     .data$fleet, .data$index, .data$type, .data$intercept, .data$slope, 
                     .data$observed, .data$number, .data$predicted) 
     
