@@ -3,7 +3,7 @@ library(gadget3)
 library(gadgetutils)
 library(dplyr, warn.conflicts = FALSE)  # NB: g3_fit() calls some dplyr functions without the prefix
 
-# Survey index broken down by age
+# Survey index broken down by age, so a regression for each age
 st <- g3_stock(c(species = 'fish'), seq(10, 60, 10)) |> g3s_livesonareas(1) |> g3s_age(1, 5)
 obs <- expand.grid(year = 2000:2005, step = 1L, age = 2:4)
 obs$number <- runif(nrow(obs)) * 1e4
@@ -38,6 +38,27 @@ params <- attr(g3_to_tmb(actions), 'parameter_template') |>
     g3_init_val("fish.wbeta", 3) |>
     g3_init_val("fish.bbin", 10) |>
     g3_init_val("recage", 1)
+
+ok_group("sidat: A row for each age", {
+    fit <- suppressWarnings(g3_fit(model, params))
+    ok(ut_cmp_identical(sort(unique(fit$sidat$age)), c("age2", "age3", "age4")), "age column kept")
+    ok(ut_cmp_identical(nrow(fit$sidat), nrow(obs)), "A row for each observation")
+})
+
+r <- attributes(model(params$value))
+if ("adist_surveyindices_log_surv_SI_model__regression" %in% names(r)) {
+    ok_group("sidat: __regression gives an intercept & slope for each age", {
+        fit <- suppressWarnings(g3_fit(model, params))
+        reg <- r$adist_surveyindices_log_surv_SI_model__regression
+        for (age in c("age2", "age3", "age4")) {
+            x <- fit$sidat[fit$sidat$age == age,]
+            ok(ut_cmp_equal(unique(x$intercept), reg["intercept", age]), paste0(age, ": intercept from __regression"))
+            ok(ut_cmp_equal(unique(x$slope), reg["slope", age]), paste0(age, ": slope from __regression"))
+        }
+    })
+} else {
+    ok(TRUE, "skip: gadget3 doesn't report __regression")
+}
 
 retro_params <- params
 retro_params$value$retro_years <- 2
